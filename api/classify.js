@@ -1,6 +1,6 @@
 const classifyFallback = require("../js/classifier-fallback");
 
-const timeoutMs = 2900;
+const timeoutMs = 6000;
 
 function sendJson(response, classification, source) {
   response.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -15,6 +15,8 @@ function sendJson(response, classification, source) {
 
 function conservativeFallback(message, visibleBalls) {
   const fallback = classifyFallback(message, visibleBalls);
+  if (!fallback.spoiler) return fallback;
+
   const currentBallId = visibleBalls.at(-1)?.id || null;
   return {
     spoiler: true,
@@ -137,7 +139,11 @@ module.exports = async function classify(request, response) {
         signal: controller.signal,
       },
     );
-    if (!responseFromGemini.ok) throw new Error("Gemini request failed");
+    if (!responseFromGemini.ok) {
+      throw new Error(
+        `Gemini request failed with status ${responseFromGemini.status}`,
+      );
+    }
 
     const payload = await responseFromGemini.json();
     const text = payload.candidates?.[0]?.content?.parts?.find(
@@ -163,8 +169,20 @@ module.exports = async function classify(request, response) {
       reason: parsed.reason.slice(0, 240),
     };
     sendJson(response, classification, "ai");
-  } catch {
-    sendJson(response, conservativeFallback(message, visibleBalls), "fallback");
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : String(error);
+    console.error("Gemini classification failed:", {
+      name: error instanceof Error ? error.name : "Error",
+      message: apiKey
+        ? errorMessage.split(apiKey).join("[REDACTED]")
+        : errorMessage,
+    });
+    sendJson(
+      response,
+      conservativeFallback(message, visibleBalls),
+      "fallback",
+    );
   } finally {
     clearTimeout(timeout);
   }

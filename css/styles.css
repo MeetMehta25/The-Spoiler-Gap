@@ -409,6 +409,39 @@ a:focus-visible {
   gap: 7px;
 }
 
+.message-form {
+  display: flex;
+  gap: 7px;
+}
+
+.message-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: #1c211c;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.message-form input::placeholder {
+  color: var(--muted);
+}
+
+.message-form button {
+  min-width: 64px;
+  border: 1px solid var(--lime);
+  background: var(--lime);
+  color: #11150d;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.message-form button:hover {
+  background: #d7f694;
+}
+
 .sample-button {
   min-height: 31px;
   padding: 0 10px;
@@ -1486,7 +1519,7 @@ body {
   }
 
   .viewer-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1557,7 +1590,7 @@ body {
   }
 
   .score-main strong {
-    font-size: 43px;
+    font-size: 31px;
   }
 }
 
@@ -1599,6 +1632,129 @@ body {
 
   .story-steps p {
     display: none;
+  }
+
+  .viewer-grid {
+    gap: 7px;
+  }
+
+  .score-main strong {
+    font-size: 28px;
+  }
+
+  .ball-stage-content {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 760px) {
+  .phone-heading {
+    min-height: 48px;
+    padding: 7px 9px;
+  }
+
+  .phone-heading h2 {
+    font-size: 16px;
+  }
+
+  .viewer-status {
+    gap: 4px;
+    font-size: 7px;
+  }
+
+  .scoreboard {
+    padding: 9px 9px 8px;
+  }
+
+  .scoreboard-topline,
+  .scoreboard-baseline {
+    gap: 4px;
+    font-size: 7px;
+  }
+
+  .score-main {
+    gap: 6px;
+    margin: 6px 0;
+  }
+
+  .score-main strong {
+    font-size: 34px;
+  }
+
+  .score-main > span {
+    font-size: 9px;
+  }
+
+  .ball-stage {
+    min-height: 88px;
+    padding: 8px 9px;
+  }
+
+  .ball-stage-content {
+    gap: 7px;
+    margin-top: 6px;
+  }
+
+  .ball-orb {
+    width: 34px;
+    height: 34px;
+    font-size: 9px;
+  }
+
+  .ball-result {
+    font-size: 11px;
+  }
+
+  .ball-stage-content p {
+    font-size: 9px;
+  }
+
+  .chat-section {
+    padding: 9px 9px 0;
+  }
+
+  .chat-list {
+    height: 96px;
+  }
+
+  .chat-message p {
+    font-size: 9px;
+  }
+
+  .delay-control {
+    padding: 8px 9px;
+  }
+
+  .range-ends {
+    font-size: 7px;
+  }
+}
+
+@media (max-width: 440px) {
+  .viewer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .score-main strong {
+    font-size: 28px;
+  }
+
+  .scoreboard-topline,
+  .scoreboard-baseline {
+    font-size: 6px;
+  }
+
+  .sample-button {
+    font-size: 9px;
+  }
+
+  .chat-list {
+    height: 84px;
+  }
+
+  .ball-stage-content {
+    align-items: flex-start;
   }
 
   .viewers-heading {

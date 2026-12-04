@@ -11,10 +11,14 @@ const state = {
   protection: true,
   sender: "aman",
   messages: [],
+  pendingMessages: [],
   nextMessageId: 1,
   generation: 0,
   demoActive: false,
+  demoPhase: null,
   demoIndex: 0,
+  previewMessageSent: false,
+  previewResolvedAt: null,
   views: {},
 };
 
@@ -40,23 +44,15 @@ const scoreLabel = (score) => `${score.runs}/${score.wickets}`;
 
 function fallbackClassification(message, visibleBalls) {
   const fallback = window.SpoilerShieldFallback(message, visibleBalls);
-  const currentBallId = visibleBalls.at(-1)?.id || null;
   return {
-    spoiler: true,
-    ballId: currentBallId,
-    reason: fallback.spoiler
-      ? "Local keyword fallback flags a possible spoiler at the sender's current screen time."
-      : "Classifier unavailable; defaulted to a spoiler at the sender's current screen time.",
+    ...fallback,
     source: "fallback",
   };
 }
 
 async function classifyMessage(message, senderScreenTime, visibleBalls) {
-  const localResult = window.SpoilerShieldFallback(message, visibleBalls);
-  if (!localResult.spoiler) return { ...localResult, source: "fallback" };
-
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3000);
+  const timeout = setTimeout(() => controller.abort(), 8000);
 
   try {
     const response = await fetch("/api/classify", {
@@ -102,39 +98,42 @@ async function classifyMessage(message, senderScreenTime, visibleBalls) {
 
 const sampleMessages = {
   "safe-en": {
-    spoiler: false,
     text: "What a finish! This over is unreal.",
   },
   "safe-hi": {
-    spoiler: false,
     text: "Yaar kya match hai, last over full tension!",
   },
   "spoiler-en": {
-    spoiler: true,
     text: "That went miles over long-on. SIX!",
   },
   "spoiler-hi": {
-    spoiler: true,
     text: "Rohan ne chhakka maar diya!",
+  },
+  "ai-catch": {
+    text: "kya catch yaar 😭",
+  },
+  "ai-signoff": {
+    text: "Sleep well, Jaguars fans",
   },
 };
 
 const demoSchedule = [
-  { at: 4, sender: "aman", sample: "safe-hi" },
-  { at: 20, sender: "aman", sample: "safe-en" },
-  { at: 42, sender: "aman", sample: "spoiler-en" },
-  { at: 56, sender: "aman", sample: "spoiler-hi" },
+  { ballId: "19.1", sender: "aman", sample: "safe-en" },
+  { ballId: "19.3", sender: "aman", sample: "safe-hi" },
+  { ballId: "19.4", sender: "aman", sample: "spoiler-en" },
+  { ballId: "19.4", sender: "aman", sample: "spoiler-hi" },
+  { ballId: "19.5", sender: "aman", sample: "ai-catch" },
+  { ballId: "19.6", sender: "aman", sample: "ai-signoff" },
 ];
 
 function sendMessage(
-  sampleKey,
+  text,
   sender,
   sentAtMasterTime,
   match,
   duration,
   onComplete,
 ) {
-  const sample = sampleMessages[sampleKey];
   const receiver = sender === "aman" ? "priya" : "aman";
   const messageId = state.nextMessageId;
   const generation = state.generation;
@@ -150,9 +149,22 @@ function sendMessage(
     }));
 
   state.nextMessageId += 1;
-  void classifyMessage(sample.text, senderScreenTime, visibleBalls)
+  const pendingMessage = {
+    id: messageId,
+    sender,
+    receiver,
+    sentAtMasterTime,
+    text,
+  };
+  state.pendingMessages.push(pendingMessage);
+  update(match, duration);
+
+  void classifyMessage(text, senderScreenTime, visibleBalls)
     .then((classification) => {
       if (generation !== state.generation) return;
+      state.pendingMessages = state.pendingMessages.filter(
+        (message) => message.id !== messageId,
+      );
       state.messages.push({
         id: messageId,
         sender,
@@ -163,24 +175,47 @@ function sendMessage(
         ballId: classification.ballId,
         reason: classification.reason,
         source: classification.source,
-        text: sample.text,
+        text,
         held: false,
       });
       update(match, duration);
     })
-    .finally(() => onComplete?.());
+    .finally(() => {
+      if (generation === state.generation) {
+        state.pendingMessages = state.pendingMessages.filter(
+          (message) => message.id !== messageId,
+        );
+        onComplete?.();
+      }
+    });
 }
 
 function renderChat(view, key) {
   const receiverScreenTime = state.masterTime - state.delays[key];
-  const entries = state.messages
-    .filter((message) => message.sentAtMasterTime <= state.masterTime)
-    .filter((message) => message.sender === key || message.receiver === key)
+  const entries = [
+    ...state.messages
+      .filter((message) => message.sentAtMasterTime <= state.masterTime)
+      .filter((message) => message.sender === key || message.receiver === key)
+      .map((message) => ({ message, checking: false })),
+    ...state.pendingMessages
+      .filter((message) => message.sender === key)
+      .map((message) => ({ message, checking: true })),
+  ]
     .sort(
       (left, right) =>
-        left.sentAtMasterTime - right.sentAtMasterTime || left.id - right.id,
+        left.message.sentAtMasterTime - right.message.sentAtMasterTime ||
+        left.message.id - right.message.id,
     )
-    .map((message) => {
+    .map(({ message, checking }) => {
+      if (checking) {
+        return {
+          message,
+          outgoing: true,
+          locked: false,
+          unlocking: false,
+          checking: true,
+        };
+      }
       const isReceiver = message.receiver === key;
       if (
         isReceiver &&
@@ -199,10 +234,14 @@ function renderChat(view, key) {
         outgoing: message.sender === key,
         locked,
         unlocking: message.receiver === key && message.held && !locked,
+        checking: false,
       };
     });
   const signature = entries
-    .map(({ message, locked }) => `${message.id}:${locked ? "locked" : "open"}`)
+    .map(
+      ({ message, locked, checking }) =>
+        `${message.id}:${checking ? "checking" : locked ? "locked" : "open"}`,
+    )
     .join("|");
 
   if (signature === view.lastChatSignature) return;
@@ -211,12 +250,18 @@ function renderChat(view, key) {
   view.chat.innerHTML = entries.length
     ? entries
         .map(
-          ({ message, outgoing, locked, unlocking }) => `
+          ({ message, outgoing, locked, unlocking, checking }) => `
             <li class="chat-message${outgoing ? " chat-message--outgoing" : ""}${locked ? " is-locked" : ""}${unlocking ? " is-unlocking" : ""}">
               <div class="chat-bubble">
                 <div class="chat-message-meta">
                   <strong>${escapeHtml(message.sender === "aman" ? "Aman" : "Priya")}</strong>
-                  ${locked ? "" : `<span class="classifier-label">${message.source === "ai" ? "AI" : "FALLBACK"}</span>`}
+                  ${
+                    checking
+                      ? '<span class="classifier-label">Checking...</span>'
+                      : locked
+                        ? ""
+                        : `<span class="classifier-label">${message.source === "ai" ? "AI" : "FALLBACK"}</span>`
+                  }
                 </div>
                 <p>${locked ? `${escapeHtml(message.sender === "aman" ? "Aman" : "Priya")} reacted. Unlocks when you get there` : escapeHtml(message.text)}</p>
                 ${!locked && !outgoing && message.held && message.spoiler ? `<details class="why-held"><summary>Why was this held?</summary><p>${escapeHtml(message.reason)}${message.ballId ? ` Related ball: ${escapeHtml(message.ballId)}.` : ""}</p></details>` : ""}
@@ -246,7 +291,7 @@ function renderPhone(match, key) {
     view.score.textContent = scoreLabel(score);
     view.need.textContent = needLabel;
     view.ballCount.textContent = latestBall
-      ? `OVER 19 · BALL ${visibleBalls.length} OF 6`
+      ? `OVER 20 · BALL ${visibleBalls.length} OF 6`
       : "FINAL OVER · 0 OF 6";
     view.ballId.textContent = latestBall ? latestBall.id : "—";
     view.result.textContent = latestBall
@@ -254,7 +299,7 @@ function renderPhone(match, key) {
       : "WAITING FOR THE OVER";
     view.commentary.textContent = latestBall
       ? latestBall.commentary
-      : "Your match feed is holding at 19.1.";
+      : "Waiting for the first ball";
 
     view.stage.dataset.result = latestBall ? latestBall.result : "waiting";
     view.stage.classList.remove("is-new-ball");
@@ -316,13 +361,63 @@ function startPlayback(match, duration) {
 }
 
 function dispatchDemoMessages(match, duration) {
-  while (
-    state.demoIndex < demoSchedule.length &&
-    demoSchedule[state.demoIndex].at <= state.masterTime
-  ) {
+  if (state.demoPhase === "preview") {
+    const senderScreenTime = state.masterTime - state.delays.aman;
+    const latestBall = match.balls
+      .filter((ball) => ball.time <= senderScreenTime)
+      .at(-1);
+    if (!state.previewMessageSent && latestBall?.id === "19.2") {
+      state.previewMessageSent = true;
+      sendMessage(
+        latestBall.commentary,
+        "aman",
+        state.masterTime,
+        match,
+        duration,
+        () => {
+          if (state.demoPhase !== "preview") return;
+          state.previewResolvedAt = state.masterTime;
+          update(match, duration);
+        },
+      );
+    }
+    if (
+      state.previewResolvedAt !== null &&
+      state.masterTime >= Math.max(26, state.previewResolvedAt + 8) &&
+      state.pendingMessages.length === 0 &&
+      state.demoPhase === "preview"
+    ) {
+      startProtectedDemo(match, duration);
+    }
+    return;
+  }
+
+  if (state.demoPhase !== "protected") return;
+
+  while (state.demoIndex < demoSchedule.length) {
     const event = demoSchedule[state.demoIndex];
+    const senderScreenTime = state.masterTime - state.delays[event.sender];
+    const latestBall = match.balls
+      .filter((ball) => ball.time <= senderScreenTime)
+      .at(-1);
+    if (!latestBall) break;
+
+    const latestBallIndex = match.balls.indexOf(latestBall);
+    const targetBallIndex = match.balls.findIndex(
+      (ball) => ball.id === event.ballId,
+    );
+    if (latestBallIndex < targetBallIndex) break;
+
     state.demoIndex += 1;
-    sendMessage(event.sample, event.sender, event.at, match, duration);
+    if (latestBall.id !== event.ballId) continue;
+
+    sendMessage(
+      sampleMessages[event.sample].text,
+      event.sender,
+      state.masterTime,
+      match,
+      duration,
+    );
   }
 }
 
@@ -333,7 +428,11 @@ function resetPlayback(match, duration) {
   state.nextMessageId = 1;
   state.generation += 1;
   state.demoActive = false;
+  state.demoPhase = null;
   state.demoIndex = 0;
+  state.previewMessageSent = false;
+  state.previewResolvedAt = null;
+  state.pendingMessages = [];
   state.delays = { ...initialDelays };
   state.protection = true;
   state.sender = "aman";
@@ -369,16 +468,54 @@ function resetPlayback(match, duration) {
 
 function finishDemo() {
   state.demoActive = false;
+  state.demoPhase = null;
   document.querySelector("#demo-label").textContent = "Run demo";
   document.querySelector("#run-demo").classList.remove("is-running");
 }
 
+function startProtectedDemo(match, duration) {
+  const transitionGeneration = state.generation;
+  state.demoPhase = "transition";
+  pausePlayback();
+  setTimeout(() => {
+    if (
+      state.generation !== transitionGeneration ||
+      state.demoPhase !== "transition"
+    ) {
+      return;
+    }
+
+    resetPlayback(match, duration);
+    state.speed = 4;
+    state.demoActive = true;
+    state.demoPhase = "protected";
+    document.querySelectorAll("[data-speed]").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.speed === "4"));
+    });
+    document.querySelector("#demo-label").textContent = "Restart demo";
+    document.querySelector("#run-demo").classList.add("is-running");
+    update(match, duration);
+    startPlayback(match, duration);
+  }, 0);
+}
+
 function runDemo(match, duration) {
   resetPlayback(match, duration);
-  state.speed = 8;
+  state.speed = 4;
   state.demoActive = true;
+  state.demoPhase = "preview";
+  state.protection = false;
+  state.views.aman.lastChatSignature = null;
+  document
+    .querySelector("#protection-toggle")
+    .setAttribute("aria-checked", "false");
+  document
+    .querySelector("#protection-toggle")
+    .setAttribute("aria-label", "Protection OFF");
+  document.querySelector("#protection-toggle").classList.add("is-off");
+  document.querySelector("#protection-state").textContent = "OFF";
   document.querySelectorAll("[data-speed]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.speed === "8"));
+    button.setAttribute("aria-pressed", String(button.dataset.speed === "4"));
   });
   document.querySelector("#demo-label").textContent = "Restart demo";
   document.querySelector("#run-demo").classList.add("is-running");
@@ -414,13 +551,13 @@ function createPhone(match, key, name, streamLabel) {
 			<section class="ball-stage" data-ball-stage data-result="waiting" aria-live="polite" aria-label="Latest ball">
 				<div class="ball-stage-heading">
 					<span>LAST BALL SEEN</span>
-					<span class="over-tag">19TH OVER</span>
+					<span class="over-tag">20TH OVER</span>
 				</div>
 				<div class="ball-stage-content">
 					<div class="ball-orb" data-ball-id aria-hidden="true">—</div>
 					<div>
 						<strong class="ball-result" data-result-label>WAITING FOR THE OVER</strong>
-						<p data-commentary>Your match feed is holding at 19.1.</p>
+						<p data-commentary>Waiting for the first ball</p>
 					</div>
 				</div>
 			</section>
@@ -527,7 +664,14 @@ function buildApp(match) {
           <button class="sample-button safe-sample" type="button" data-sample="safe-hi">Safe · Hinglish</button>
           <button class="sample-button spoiler-sample" type="button" data-sample="spoiler-en">Spoiler · English</button>
           <button class="sample-button spoiler-sample" type="button" data-sample="spoiler-hi">Spoiler · Hinglish</button>
+          <button class="sample-button spoiler-sample" type="button" data-sample="ai-catch">kya catch yaar 😭</button>
+          <button class="sample-button spoiler-sample" type="button" data-sample="ai-signoff">Sleep well, Jaguars fans</button>
         </div>
+        <form class="message-form" id="message-form">
+          <label class="sr-only" for="message-input">Write a group chat message</label>
+          <input id="message-input" name="message" type="text" maxlength="1000" placeholder="Write any message..." autocomplete="off" required>
+          <button type="submit">Send</button>
+        </form>
       </section>
 
 			<div class="viewers-heading">
@@ -600,7 +744,7 @@ function buildApp(match) {
     button.addEventListener("click", () => {
       button.disabled = true;
       sendMessage(
-        button.dataset.sample,
+        sampleMessages[button.dataset.sample].text,
         state.sender,
         state.masterTime,
         match,
@@ -610,6 +754,16 @@ function buildApp(match) {
         },
       );
     });
+  });
+  document.querySelector("#message-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = document.querySelector("#message-input");
+    const text = input.value.trim();
+    if (!text) return;
+
+    sendMessage(text, state.sender, state.masterTime, match, duration);
+    input.value = "";
+    input.focus();
   });
   document
     .querySelector("#protection-toggle")
