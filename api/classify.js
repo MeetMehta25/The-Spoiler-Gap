@@ -140,8 +140,9 @@ module.exports = async function classify(request, response) {
       },
     );
     if (!responseFromGemini.ok) {
+      const errorBody = await responseFromGemini.text();
       throw new Error(
-        `Gemini request failed with status ${responseFromGemini.status}`,
+        `Gemini request failed with status ${responseFromGemini.status}: ${errorBody.slice(0, 500)}`,
       );
     }
 
