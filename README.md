@@ -2,6 +2,16 @@
 
 SpoilerShield is a cricket watch-party prototype for fans watching the same match on streams with different delays. Scoreboards and ball results follow each viewer's stream time. Spoiler chat messages wait until the recipient's screen reaches the sender's captured screen time; safe messages arrive immediately.
 
+## Live App
+
+Try SpoilerShield at [the-spoiler-gap.vercel.app](https://the-spoiler-gap.vercel.app/).
+
+### How to try it
+
+1. **Run demo.** See the match chat with protection off, then on.
+2. **Play and type.** Send your own message as Aman and watch Priya's delayed screen.
+3. **Watch it unlock.** A held spoiler opens when Priya's screen catches up. Tap **Why was this held?** to see why.
+
 ## Project Status
 
 The prototype includes a scripted final over, synchronized delayed viewer screens, and in-memory sample chat with a protection toggle. Match events are loaded from local JSON. There is no database or network chat.
